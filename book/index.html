@@ -75,7 +75,7 @@ const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
 const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return `${(h % 12 === 0 ? 12 : h % 12)}:${pad(m)} ${h < 12 ? 'ص' : 'م'}`; };
+const fmt = (hhmm) => { const [h0, m] = String(hhmm).split(':').map(Number); const h = h0 % 24; return `${(h % 12 === 0 ? 12 : h % 12)}:${pad(m || 0)} ${(h0 >= 24 || h < 12) ? 'ص' : 'م'}`; };
 
 let INFO = null, branch = null, day = new Date(), next = null, loading = false;
 
