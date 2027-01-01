@@ -1,5 +1,5 @@
-const CACHE = 'shifa-v3';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'shifa-v10';
+const ASSETS = ['./', './index.html', './styles.css', './styles2.css', './styles3.css', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './doctor.jpg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
