@@ -79,6 +79,15 @@ const fmt = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return `${(h
 
 let INFO = null, branch = null, day = new Date(), next = null, loading = false;
 
+function openNow() {
+  if (!INFO) return true;
+  const open = ((branch && branch.booking_open) || '12:00').split(':').map(Number);
+  const now = new Date();
+  const today = ymd(now) === ymd(day);
+  if (!today) return true;
+  return now.getHours() * 60 + now.getMinutes() >= open[0] * 60 + (open[1] || 0);
+}
+
 async function loadNext() {
   if (!branch) return;
   loading = true; paint();
@@ -100,7 +109,7 @@ function paint() {
       <div class="branches">
         ${INFO.branches.map(b => `<div class="branch ${branch && branch.id === b.id ? 'on' : ''}" data-b="${b.id}">
           <b>${esc(b.name)}</b><span>${esc(b.address || '')}</span>
-          <span>المواعيد: ${esc(b.from)} – ${esc(b.to)} · ${esc(b.phone || '')}</span></div>`).join('')}
+          <span>المواعيد: ${fmt(b.from)} – ${fmt(b.to)} · ${esc(b.phone || '')}</span></div>`).join('')}
       </div>
     </div>
     <div class="card">
@@ -109,7 +118,12 @@ function paint() {
     </div>
     <div class="card">
       <h2>٣ · دورك</h2>
-      ${!branch ? `<div class="note">اختار الفرع الأول</div>`
+      ${openNow() === false ? `<div class="center" style="padding:8px 0">
+          <div style="font-size:26px">🕒</div>
+          <div style="font-weight:800;margin-top:4px">الحجز يفتح ${fmt((branch && branch.booking_open) || '12:00')}</div>
+          <div class="note" style="margin:2px 0 0">ارجع لنا بعد ${fmt((branch && branch.booking_open) || '12:00')} وتحجز دورك</div>
+        </div>`
+        : !branch ? `<div class="note">اختار الفرع الأول</div>`
         : loading ? `<div class="note">جاري حساب الدور…</div>`
         : next ? `<div class="center" style="padding:6px 0">
             <div class="note" style="margin:0">هتاخد الدور اللي بعده في نفس اليوم</div>
@@ -123,7 +137,7 @@ function paint() {
       <div class="err" id="err"></div>
       <div class="field"><label>الاسم بالكامل</label><input id="name" placeholder="اسم المريض"></div>
       <div class="field"><label>رقم الموبايل</label><input id="phone" inputmode="tel" placeholder="01xxxxxxxxx"></div>
-      <button class="btn" id="go" ${next ? '' : 'disabled'}>${next ? 'احجز الدور ده' : 'اختار يوم تاني'}</button>
+      <button class="btn" id="go" ${(next && openNow() !== false) ? '' : 'disabled'}>${openNow() === false ? 'الحجز لسه مقفول' : next ? 'احجز الدور ده' : 'اختار يوم تاني'}</button>
       <div class="note">الحجز مجاني · الحضور قبل الميعاد ١٠ دقايق</div>
     </div>`;
 
