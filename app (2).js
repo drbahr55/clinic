@@ -1,11 +1,14 @@
 /* ===== شفاء — نظام إدارة العيادات ===== */
 const SUPABASE_URL = 'https://hzrqrhbcgvzsxvovymhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_c9mNfRO3HBmbAPjXxUFd4g_Q0J4muNQ';
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+const IS_DEMO_PATH = location.pathname.replace(/\/+$/, '').endsWith('/demo');
+const SCHEMA = window.SHIFA_SCHEMA || (IS_DEMO_PATH ? 'demo' : 'public');
+const DEMO = !!window.SHIFA_DEMO || IS_DEMO_PATH;
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true }, db: { schema: SCHEMA } });
 
 const S = {
   session: null, profile: null, settings: null, branches: [],
-  route: '', params: {}, cache: {}
+  branch: '', route: '', params: {}, cache: {}
 };
 
 /* ---------- helpers ---------- */
@@ -26,11 +29,12 @@ const DAY_SHORT = ['أحد', 'اتنين', 'تلات', 'أربع', 'خميس', '
 const shortDay = (d) => DAY_SHORT[d.getDay()];
 const initials = (name) => (name || '؟').trim().replace(/^(د\.|أ\.|م\.)\s*/, '').charAt(0);
 
-const ROLE_LABEL = { admin: 'مدير', doctor: 'دكتور', reception: 'استقبال', accountant: 'محاسب' };
-const ROLE_CHIP = { admin: 'gold', doctor: 'green', reception: 'blue', accountant: 'grey' };
+const ROLE_LABEL = { admin: 'مدير', doctor: 'دكتور', reception: 'استقبال' };
+const ROLE_CHIP = { admin: 'gold', doctor: 'green', reception: 'blue' };
 const STATUS = {
   booked: { t: 'محجوز', c: 'blue' }, arrived: { t: 'وصل', c: 'amber' },
-  in: { t: 'داخل', c: 'green' }, done: { t: 'خلص', c: 'grey' }, cancelled: { t: 'ملغي', c: 'red' }
+  exam: { t: 'في الفحص', c: 'gold' }, in: { t: 'داخل عند الطبيب', c: 'green' },
+  done: { t: 'خلص', c: 'grey' }, cancelled: { t: 'ملغي', c: 'red' }
 };
 const can = (roles) => roles.includes(S.profile?.role);
 
@@ -65,6 +69,8 @@ async function loadProfile() {
   const sets = await q(sb.from('settings').select('*').limit(1));
   S.settings = sets[0] || null;
   S.branches = await q(sb.from('branches').select('*').order('sort'));
+  if (S.profile.role === 'reception') S.branch = S.profile.branch_id || '';
+  else S.branch = localStorage.getItem('shifa_branch') || '';
 }
 
 /* ---------- router ---------- */
@@ -88,12 +94,16 @@ function render() {
   app.innerHTML = shell(route, bodyView(route, id, params));
   bindShell();
   const loader = { home: renderHome, appointments: renderAppointments, patients: renderPatients, patient: renderPatient, visit: renderVisit, invoices: renderInvoices, invoice: renderInvoice, reports: renderReports, users: renderUsers, settings: renderSettings, more: renderMore, newappt: renderNewAppt, branches: renderBranches };
-  (loader[route] || renderHome)(id, params);
+  Promise.resolve((loader[route] || renderHome)(id, params)).catch((e) => {
+    console.error(e);
+    const c = $('.content');
+    if (c) c.innerHTML = `<div class="card center"><div style="font-size:28px">⚠️</div><div style="font-weight:700;margin-top:6px">تعذر تحميل الشاشة</div><div class="small muted">${esc(e.message || '')}</div><button class="btn ghost sm" style="margin-top:10px" onclick="render()">حاول تاني</button></div>`;
+  });
 }
 
 function loginView() {
   return `<div class="login-wrap">
-    <div class="login-brand"><div class="lg">شفاء</div><div class="sl">نظام إدارة العيادات والمراكز الطبية</div></div>
+    <div class="login-brand"><img class="login-photo" src="./doctor.jpg" alt=""><div class="lg">شفاء</div><div class="sl">نظام إدارة العيادات والمراكز الطبية</div></div>
     <div class="login-card">
       <h2>تسجيل الدخول</h2>
       <p class="sub">ادخل باسم المستخدم وكلمة السر</p>
@@ -138,16 +148,38 @@ function shell(route, body) {
   return `
   <header class="appbar">
     <div class="brand">
-      <div class="brand-mark">${crossSvg()}</div>
+      <div class="brand-photo"><img src="./doctor.jpg" alt=""></div>
       <div><h1>${esc(S.settings?.clinic_name || 'شفاء')}</h1><div class="sub">${esc(S.settings?.specialty || 'إدارة العيادة')}</div></div>
     </div>
     <div class="spacer"></div>
+    <button class="branch-btn" id="btn-branch">📍 ${esc(branchLabel())}</button>
     <button class="icon-btn" id="btn-user" title="${esc(name)}">${esc(initials(name))}</button>
   </header>
   <main class="content">${body}</main>
   <nav class="tabbar">${tabs.map(([r, t, ic]) => `<a href="#/${r}" class="${activeOf[route] === r ? 'on' : ''}"><span class="ic">${ic}</span>${t}</a>`).join('')}</nav>`;
 }
+function branchLabel() {
+  if (!S.branch) return 'كل الفروع';
+  return S.branches.find(b => b.id === S.branch)?.name || 'الفرع';
+}
 function bindShell() {
+  $('#btn-branch')?.addEventListener('click', () => {
+    if (S.profile.role === 'reception') {
+      openSheet(`<h3>فرعك</h3><div class="kv"><span class="k">الفرع</span><span class="v">${esc(branchLabel())}</span></div>
+        <div class="small muted" style="margin-top:8px">الاستقبال بيسجّل على فرعه بس. لو محتاج تغيير الفرع كلّم المدير.</div>`);
+      return;
+    }
+    openSheet(`<h3>اختيار الفرع</h3>
+      <div class="list">
+        <div class="item" data-br-pick=""><div class="avatar">🏥</div><div class="grow"><div class="t">كل الفروع</div><div class="s">مواعيد وإيراد الفرعين مع بعض</div></div>${S.branch === '' ? '<span class="chip green">الحالي</span>' : ''}</div>
+        ${S.branches.map(b => `<div class="item" data-br-pick="${b.id}"><div class="avatar">📍</div><div class="grow"><div class="t">${esc(b.name)}</div><div class="s">${esc(b.hours_from)} - ${esc(b.hours_to)}</div></div>${S.branch === b.id ? '<span class="chip green">الحالي</span>' : ''}</div>`).join('')}
+      </div>`);
+    $$('[data-br-pick]').forEach(el => el.addEventListener('click', () => {
+      S.branch = el.dataset.brPick;
+      localStorage.setItem('shifa_branch', S.branch);
+      closeSheet(); render();
+    }));
+  });
   $('#btn-user')?.addEventListener('click', () => {
     openSheet(`<h3>${esc(S.profile.full_name)}</h3>
       <div class="kv"><span class="k">الصلاحية</span><span class="v">${ROLE_LABEL[S.profile.role] || S.profile.role}</span></div>
@@ -169,9 +201,11 @@ async function renderHome() {
   const c = $('.content');
   const start = new Date(today() + 'T00:00:00');
   const end = addDays(start, 1);
+  let qa = sb.from('appointments').select('*, patients(full_name,phone), branches(name)').gte('scheduled_at', start.toISOString()).lt('scheduled_at', end.toISOString()).order('scheduled_at');
+  let qi = sb.from('invoices').select('total,paid,method,created_at,branch_id').gte('created_at', start.toISOString()).lt('created_at', end.toISOString());
+  if (S.branch) { qa = qa.eq('branch_id', S.branch); qi = qi.eq('branch_id', S.branch); }
   const [appts, invs, pats] = await Promise.all([
-    q(sb.from('appointments').select('*, patients(full_name,phone), branches(name)').gte('scheduled_at', start.toISOString()).lt('scheduled_at', end.toISOString()).order('scheduled_at')),
-    q(sb.from('invoices').select('total,paid,method,created_at').gte('created_at', start.toISOString()).lt('created_at', end.toISOString())),
+    q(qa), q(qi),
     q(sb.from('patients').select('id'))
   ]);
   const revenue = invs.reduce((a, i) => a + num(i.paid), 0);
@@ -181,7 +215,7 @@ async function renderHome() {
   const greeting = (() => { const h = new Date().getHours(); return h < 12 ? 'صباح الخير' : h < 18 ? 'مساء الخير' : 'مساء الخير'; })();
 
   c.innerHTML = `
-    ${S.settings?.demo_mode ? `<div class="demo-bar">🧪 <span>نسخة تجريبية فيها بيانات وهمية — امسحها من الإعدادات قبل التشغيل الحقيقي</span></div>` : ''}
+    ${DEMO ? `<div class="demo-bar">🧪 <span>نسخة تجريبية للعرض — البيانات وهمية ومش بتأثر على نسخة التشغيل</span></div>` : ''}
     <div class="hero">
       <div class="day">${greeting} · ${fmtDay(new Date().toISOString())}</div>
       <div class="name">${esc(S.profile.full_name)}</div>
@@ -199,7 +233,7 @@ async function renderHome() {
     </div>
     <div class="row" style="margin-top:12px">
       <button class="btn soft grow" onclick="location.hash='#/patients?new=1'">+ مريض</button>
-      <button class="btn soft grow" onclick="location.hash='#/newappt'">+ موعد</button>
+      <button class="btn soft grow" onclick="quickBook()">⚡ حجز سريع</button>
       <button class="btn grow" onclick="location.hash='#/invoices?new=1'">+ فاتورة</button>
     </div>
     <div class="section-title">مواعيد النهاردة</div>
@@ -210,12 +244,12 @@ async function renderHome() {
   bindRows();
 }
 
-function apptRow(a) {
+function apptRow(a, pos) {
   const st = STATUS[a.status] || STATUS.booked;
   return `<div class="item" data-appt="${a.id}">
     <div class="avatar">${esc(initials(a.patients?.full_name))}</div>
     <div class="grow">
-      <div class="t">${esc(a.patients?.full_name || 'مريض')} <span class="chip ${st.c}">${st.t}</span></div>
+      <div class="t">${esc(a.patients?.full_name || 'مريض')} <span class="chip ${st.c}">${st.t}</span>${a.source === 'online' ? ' <span class="chip gold">أونلاين</span>' : ''}${pos ? ` <span class="chip grey">دور ${pos}</span>` : ''}</div>
       <div class="s">${esc(a.reason || 'كشف')}${a.branches?.name ? ' · ' + esc(a.branches.name) : ''}</div>
     </div>
     <div class="end"><div class="time">${fmtTime(a.scheduled_at)}</div><div class="s">${fmtShort(a.scheduled_at)}</div></div>
@@ -230,7 +264,7 @@ function bindRows() {
 async function renderAppointments(id, params) {
   const c = $('.content');
   const day = params.d || today();
-  const branch = params.b || '';
+  const branch = params.b !== undefined ? params.b : S.branch;
   const status = params.s || '';
   const start = new Date(day + 'T00:00:00');
   const end = addDays(start, 1);
@@ -254,11 +288,14 @@ async function renderAppointments(id, params) {
       ${S.branches.map(b => `<button class="${branch === b.id ? 'on' : ''}" data-b="${b.id}">${esc(b.name)}</button>`).join('')}
     </div>
     <div class="seg" style="margin-bottom:12px" id="seg-status">
-      ${[['', 'الكل'], ['booked', 'محجوز'], ['arrived', 'وصل'], ['in', 'داخل'], ['done', 'خلص'], ['cancelled', 'ملغي']].map(([k, t]) => `<button class="${status === k ? 'on' : ''}" data-s="${k}">${t}</button>`).join('')}
+      ${[['', 'الكل']].concat(Object.entries(STATUS).map(([k, v]) => [k, v.t])).map(([k, t]) => `<button class="${status === k ? 'on' : ''}" data-s="${k}">${t}</button>`).join('')}
     </div>
-    <button class="btn block" onclick="location.hash='#/newappt'">+ حجز موعد جديد</button>
+    <div class="row" style="margin-bottom:8px">
+      <button class="btn grow" onclick="quickBook()">⚡ حجز سريع</button>
+      <button class="btn ghost" onclick="callNext()">🔔 نداء الدور</button>
+    </div>
     <div class="list" style="margin-top:12px">
-      ${appts.length ? appts.map(a => apptRow(a)).join('') : `<div class="empty">مفيش مواعيد في اليوم ده</div>`}
+      ${appts.length ? appts.map((a, i) => apptRow(a, i + 1)).join('') : `<div class="empty">مفيش مواعيد في اليوم ده</div>`}
     </div>`;
   $$('[data-day]').forEach(b => b.addEventListener('click', () => go(`#/appointments?d=${b.dataset.day}&b=${branch}&s=${status}`)));
   $$('#seg-branch [data-b]').forEach(b => b.addEventListener('click', () => go(`#/appointments?d=${day}&b=${b.dataset.b}&s=${status}`)));
@@ -276,8 +313,23 @@ async function openAppt(apptId) {
     <div class="kv"><span class="k">الفرع</span><span class="v">${esc(a.branches?.name || '—')}</span></div>
     <div class="kv"><span class="k">الشكوى</span><span class="v">${esc(a.reason || '—')}</span></div>
     <div class="kv"><span class="k">الحالة</span><span class="v"><span class="chip ${st.c}">${st.t}</span></span></div>
+    <div class="kv"><span class="k">مصدر الحجز</span><span class="v">${a.source === 'online' ? '<span class="chip gold">حجز أونلاين</span>' : 'من العيادة'}</span></div>
     <div class="kv"><span class="k">التليفون</span><span class="v"><a href="tel:${esc(a.patients?.phone || '')}">${esc(a.patients?.phone || '—')}</a></span></div>
-    <div class="seg" style="margin:12px 0" id="st-seg">
+    ${a.vitals && Object.keys(a.vitals).length ? `<div class="card" style="box-shadow:none;background:#f7fbfa;margin:10px 0;padding:10px">
+      <div class="small muted" style="margin-bottom:4px">الفحص المبدئي ${a.triage_at ? '· ' + fmtTime(a.triage_at) : ''}</div>
+      <div class="tag-line">
+        ${a.vitals.bp ? `<span class="chip blue">ضغط ${esc(a.vitals.bp)}</span>` : ''}
+        ${a.vitals.pulse ? `<span class="chip blue">نبض ${esc(a.vitals.pulse)}</span>` : ''}
+        ${a.vitals.temp ? `<span class="chip blue">حرارة ${esc(a.vitals.temp)}</span>` : ''}
+        ${a.vitals.weight ? `<span class="chip blue">وزن ${esc(a.vitals.weight)}</span>` : ''}
+        ${a.vitals.glucose ? `<span class="chip blue">سكر ${esc(a.vitals.glucose)}</span>` : ''}
+      </div>
+      ${a.triage_notes ? `<div class="small muted" style="margin-top:6px">${esc(a.triage_notes)}</div>` : ''}
+    </div>` : ''}
+    <div class="row" style="margin:10px 0 4px">
+      <button class="btn soft grow sm" id="btn-triage">${a.triage_at ? 'تعديل الفحص المبدئي' : 'الوصول والفحص المبدئي'}</button>
+    </div>
+    <div class="seg" style="margin:8px 0" id="st-seg">
       ${Object.entries(STATUS).map(([k, v]) => `<button class="${a.status === k ? 'on' : ''}" data-st="${k}">${v.t}</button>`).join('')}
     </div>
     <div class="row">
@@ -288,6 +340,7 @@ async function openAppt(apptId) {
     await q(sb.from('appointments').update({ status: b.dataset.st }).eq('id', apptId));
     toast('تم تحديث حالة الموعد'); closeSheet(); render();
   })));
+  $('#btn-triage')?.addEventListener('click', () => triageSheet(a));
   $('#btn-visit')?.addEventListener('click', () => { closeSheet(); go(`#/visit/new?appt=${apptId}&p=${a.patient_id}`); });
   $('#btn-inv')?.addEventListener('click', () => { closeSheet(); go(`#/invoices?new=1&p=${a.patient_id}`); });
 }
@@ -296,7 +349,7 @@ async function openAppt(apptId) {
 async function renderNewAppt() {
   const c = $('.content');
   const pats = await q(sb.from('patients').select('id,full_name,phone').order('full_name').limit(400));
-  const defBranch = S.branches[0];
+  const defBranch = S.branches.find(b => b.id === S.branch) || S.branches[0];
   c.innerHTML = `
     <div class="page-title">حجز موعد جديد</div>
     <div class="card">
@@ -547,11 +600,12 @@ async function renderVisit(vid, params) {
 /* ================= الفواتير ================= */
 async function renderInvoices(id, params) {
   const c = $('.content');
-  if (!can(['admin', 'accountant', 'reception']) && !(S.profile.role === 'doctor' && S.settings?.allow_doctor_revenue)) {
+  if (!can(['admin', 'reception']) && !(S.profile.role === 'doctor' && S.settings?.allow_doctor_revenue)) {
     c.innerHTML = `<div class="empty">الفواتير مش ضمن صلاحياتك</div>`; return;
   }
   const filter = params.f || 'all';
   let query = sb.from('invoices').select('*, patients(full_name)').order('created_at', { ascending: false }).limit(100);
+  if (S.branch) query = query.eq('branch_id', S.branch);
   const rows = await q(query);
   const list = rows.filter(r => filter === 'all' ? true : filter === 'due' ? num(r.total) > num(r.paid) : num(r.total) <= num(r.paid));
   const totalPaid = rows.reduce((a, r) => a + num(r.paid), 0);
@@ -625,7 +679,7 @@ async function invoiceForm(params) {
     const total = Math.max(0, sub - disc);
     const paid = num($('#iv-paid').value);
     const rows = await q(sb.from('invoices').insert({
-      patient_id: pid, visit_id: params.v || null, items, subtotal: sub, discount: disc, total,
+      patient_id: pid, visit_id: params.v || null, branch_id: S.branch || null, items, subtotal: sub, discount: disc, total,
       paid, method: $('#iv-method').value, created_by: S.profile.id
     }).select('id'));
     if (paid > 0) await q(sb.from('payments').insert({ invoice_id: rows[0].id, amount: paid, method: $('#iv-method').value, created_by: S.profile.id }));
@@ -688,7 +742,7 @@ async function renderInvoice(invId) {
 /* ================= التقارير ================= */
 async function renderReports() {
   const c = $('.content');
-  if (!can(['admin', 'accountant', 'reception']) && !(S.profile.role === 'doctor' && S.settings?.allow_doctor_revenue)) {
+  if (!can(['admin', 'reception']) && !(S.profile.role === 'doctor' && S.settings?.allow_doctor_revenue)) {
     c.innerHTML = `<div class="empty">التقارير المالية مش ضمن صلاحياتك</div>`; return;
   }
   const period = S.params.pr || 'month';
@@ -812,7 +866,7 @@ async function renderUsers() {
         <div class="field"><label>اسم المستخدم</label><input id="u-user" placeholder="ahmed"></div>
         <div class="field"><label>الصلاحية</label><select id="u-role">
           <option value="doctor">دكتور</option><option value="reception">استقبال</option>
-          <option value="accountant">محاسب</option><option value="admin">مدير</option></select></div>
+          <option value="admin">مدير</option></select></div>
       </div>
       <div class="field"><label>كلمة السر</label><input id="u-pass" type="text" placeholder="8 أحرف على الأقل">
         <div class="hint">اسم الدخول هيبقى: اسم المستخدم + @shifa.app</div></div>
@@ -856,6 +910,10 @@ async function renderSettings() {
         <div class="field"><label>ساعات العمل</label><input id="s-hours" value="${esc(s.work_hours || '')}" ${admin ? '' : 'disabled'}></div>
         <div class="field"><label>أيام العمل</label><input id="s-days" value="${esc(s.work_days || '')}" ${admin ? '' : 'disabled'}></div>
       </div>
+      <div class="grid2">
+        <div class="field"><label>مدة الدور (دقيقة)</label><input type="number" id="s-slot" value="${num(s.slot_minutes) || 15}" ${admin ? '' : 'disabled'}></div>
+        <div class="field"><label>عدد الأدوار في الساعة</label><input id="s-perhour" value="${Math.round(60 / (num(s.slot_minutes) || 15))}" disabled></div>
+      </div>
       <div class="field"><label>إظهار الإيراد للدكتور</label>
         <select id="s-rev" ${admin ? '' : 'disabled'}>
           <option value="false" ${s.allow_doctor_revenue ? '' : 'selected'}>لا — الدكتور مش بيشوف الإيراد (الافتراضي)</option>
@@ -865,10 +923,18 @@ async function renderSettings() {
       ${admin ? `<button class="btn block" id="s-save">حفظ الإعدادات</button>` : `<div class="small muted">التعديل للمدير بس</div>`}
     </div>
     <div class="card">
+      <div class="card-title">لينك الحجز للمرضى</div>
+      <div class="small muted" style="margin-bottom:8px">ابعت اللينك ده للمرضى يحجزوا من البيت — من غير ما ينزلوا العيادة.</div>
+      <input id="book-url" readonly value="${location.origin}/clinic/book/" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:12.5px;background:#fbfdfd;direction:ltr;text-align:left">
+      <div class="row" style="margin-top:8px">
+        <button class="btn ghost grow sm" id="book-copy">نسخ اللينك</button>
+        <button class="btn grow sm" id="book-wa">مشاركة واتساب</button>
+      </div>
+    </div>
+    <div class="card">
       <div class="card-title">النسخ الاحتياطي والبيانات</div>
       <button class="btn ghost block" id="s-export">تصدير نسخة من البيانات (JSON)</button>
-      ${admin ? `<button class="btn danger block" style="margin-top:8px" id="s-demo">مسح البيانات التجريبية</button>
-      <div class="hint" style="margin-top:6px">يمسح كل المرضى والمواعيد والفواتير الوهمية قبل التشغيل الحقيقي.</div>` : ''}
+
     </div>`;
   $('#s-save')?.addEventListener('click', guard(async () => {
     await q(sb.from('settings').update({
@@ -876,11 +942,22 @@ async function renderSettings() {
       specialty: $('#s-spec').value.trim(), tagline: $('#s-tag').value.trim(),
       exam_fee: num($('#s-fee').value), currency: $('#s-cur').value.trim() || 'ج.م',
       work_hours: $('#s-hours').value.trim(), work_days: $('#s-days').value.trim(),
-      allow_doctor_revenue: $('#s-rev').value === 'true', updated_at: new Date().toISOString()
+      allow_doctor_revenue: $('#s-rev').value === 'true',
+      slot_minutes: Math.max(5, num($('#s-slot').value) || 15),
+      updated_at: new Date().toISOString()
     }).eq('id', 1));
     S.settings = { ...S.settings, clinic_name: $('#s-name').value.trim(), specialty: $('#s-spec').value.trim() };
     toast('تم حفظ الإعدادات'); render();
   }));
+  $('#book-copy')?.addEventListener('click', guard(async () => {
+    const url = $('#book-url').value;
+    try { await navigator.clipboard.writeText(url); toast('اتنسخ اللينك ✅'); } catch (e) { $('#book-url').select(); toast('حدد اللينك وانسخه'); }
+  }));
+  $('#book-wa')?.addEventListener('click', () => {
+    const url = $('#book-url').value;
+    const txt = `احجز ميعادك في ${S.settings?.clinic_name || 'العيادة'} من هنا: ${url}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
+  });
   $('#s-export').addEventListener('click', guard(async () => {
     const [patients, appts, visits, invoices, payments] = await Promise.all([
       q(sb.from('patients').select('*')), q(sb.from('appointments').select('*')),
@@ -891,12 +968,6 @@ async function renderSettings() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = `shifa-backup-${today()}.json`; a.click();
     toast('تم تنزيل النسخة');
-  }));
-  $('#s-demo')?.addEventListener('click', guard(async () => {
-    if (!confirm('هيتم مسح كل البيانات التجريبية نهائيًا. متأكد؟')) return;
-    await q(sb.rpc('clear_demo_data'));
-    S.settings.demo_mode = false;
-    toast('تم مسح البيانات التجريبية'); go('#/home');
   }));
 }
 
@@ -913,6 +984,7 @@ async function renderBranches() {
         <div class="small muted" style="margin-top:4px">${esc(b.address || '')}</div>
         <div class="kv"><span class="k">التليفون</span><span class="v">${esc(b.phone || '—')}</span></div>
         <div class="kv"><span class="k">المواعيد</span><span class="v">${esc(b.hours_from)} - ${esc(b.hours_to)}</span></div>
+        <div class="kv"><span class="k">الحجز يفتح</span><span class="v">${esc(b.booking_open || '12:00')}</span></div>
         <div class="kv"><span class="k">الأيام</span><span class="v">${esc(b.days || '')}</span></div>
         ${admin ? `<button class="btn ghost sm" style="margin-top:8px" data-br="${b.id}">تعديل الفرع</button>` : ''}
       </div>`).join('')}
@@ -932,15 +1004,134 @@ function branchForm(b) {
       <div class="field"><label>إلى</label><input type="time" id="b-to" value="${esc(b?.hours_to || '23:00')}"></div>
     </div>
     <div class="field"><label>الأيام</label><input id="b-days" value="${esc(b?.days || 'السبت - الخميس')}"></div>
+    <div class="field"><label>الحجز يفتح الساعة</label><input type="time" id="b-open" value="${esc(b?.booking_open || '12:00')}">
+      <div class="hint">قبل الوقت ده صفحة الحجز الأونلاين بتقول «الحجز يفتح الساعة كذا».</div></div>
     <button class="btn block" id="b-save">حفظ</button>`);
   $('#b-save').addEventListener('click', guard(async () => {
-    const payload = { name: $('#b-name').value.trim(), address: $('#b-addr').value.trim(), phone: $('#b-phone').value.trim(), hours_from: $('#b-from').value, hours_to: $('#b-to').value, days: $('#b-days').value.trim() };
+    const payload = { name: $('#b-name').value.trim(), address: $('#b-addr').value.trim(), phone: $('#b-phone').value.trim(), hours_from: $('#b-from').value, hours_to: $('#b-to').value, days: $('#b-days').value.trim(), booking_open: $('#b-open').value || '12:00' };
     if (!payload.name) return toast('اكتب اسم الفرع');
     if (b) await q(sb.from('branches').update(payload).eq('id', b.id));
     else await q(sb.from('branches').insert({ ...payload, sort: (S.branches.at(-1)?.sort || 0) + 1 }));
     S.branches = await q(sb.from('branches').select('*').order('sort'));
     closeSheet(); toast('تم الحفظ'); render();
   }));
+}
+
+
+/* ================= حجز سريع ================= */
+function slotList(branch) {
+  const out = [];
+  const from = (branch?.hours_from || '16:00').split(':').map(Number);
+  const to = (branch?.hours_to || '23:00').split(':').map(Number);
+  let h = from[0], m = from[1] || 0;
+  const endMin = (to[0] === 0 ? 24 : to[0]) * 60 + (to[1] || 0);
+  const now = new Date();
+  for (let guard = 0; guard < 60; guard++) {
+    const mins = h * 60 + m;
+    if (mins >= endMin) break;
+    const d = new Date(); d.setHours(h, m, 0, 0);
+    const past = d.getTime() < now.getTime() - 5 * 60000;
+    out.push({ h, m, label: fmtTime(d.toISOString()), past });
+    m += 30; if (m >= 60) { h += 1; m -= 60; }
+  }
+  return out;
+}
+
+async function quickBook() {
+  const b0 = S.branches.find(b => b.id === S.branch) || S.branches[0];
+  openSheet(`
+    <h3>⚡ حجز سريع</h3>
+    <div class="field"><label>الفرع</label>
+      <select id="qb-branch">${S.branches.map(b => `<option value="${b.id}" ${b.id === b0?.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+    </div>
+    <div class="card" style="box-shadow:none;background:#eef7f5;margin-bottom:10px;padding:12px">
+      <div class="small muted">الدور القادم</div>
+      <div class="row" style="margin-top:2px"><div class="grow" style="font-size:20px;font-weight:800;color:var(--brand)" id="qb-slot">—</div>
+        <span class="chip gold" id="qb-pos">—</span></div>
+    </div>
+    <div class="field"><label>اسم المريض</label><input id="qb-name" placeholder="اسم المريض" autocomplete="off"></div>
+    <div class="field"><label>التليفون</label><input id="qb-phone" inputmode="tel" placeholder="01xxxxxxxxx"></div>
+    <button class="btn block" id="qb-save">احجز الدور ده</button>
+    <div class="hint" style="margin-top:6px">النظام بيدّي الدور اللي بعده تلقائيًا — مفيش اختيار أوقات.</div>`);
+
+  const loadNext = async () => {
+    const bid = $('#qb-branch').value;
+    const { data } = await sb.rpc('next_slot', { p_branch: bid, p_date: today() });
+    if (data && data.slot) {
+      const [h, m] = data.slot.split(':').map(Number);
+      const d = new Date(); d.setHours(h, m, 0, 0);
+      $('#qb-slot').textContent = fmtTime(d.toISOString());
+      $('#qb-pos').textContent = `الدور ${data.position}`;
+    } else {
+      $('#qb-slot').textContent = 'مفيش أدوار فاضية النهاردة';
+      $('#qb-pos').textContent = '—';
+    }
+  };
+  loadNext();
+  $('#qb-branch').addEventListener('change', loadNext);
+  $('#qb-save').addEventListener('click', guard(async () => {
+    const name = $('#qb-name').value.trim(), phone = $('#qb-phone').value.trim();
+    if (!name) return toast('اكتب اسم المريض');
+    const { data, error } = await sb.rpc('book_online', { p_branch: $('#qb-branch').value, p_name: name, p_phone: phone, p_date: today() });
+    if (error) throw new Error(error.message);
+    if (!data?.ok) return toast(data?.error || 'مش قادر أحجز');
+    closeSheet();
+    const [h, m] = data.slot.split(':').map(Number);
+    const d = new Date(); d.setHours(h, m, 0, 0);
+    toast(`تم الحجز — الدور ${data.position} الساعة ${fmtTime(d.toISOString())}`, 3200);
+    if (S.route === 'appointments') render(); else go('#/appointments');
+  }));
+}
+
+async function callNext() {
+  const start = new Date(today() + 'T00:00:00'), end = addDays(start, 1);
+  const rows = await q(sb.from('appointments').select('*, patients(full_name,phone)').gte('scheduled_at', start.toISOString()).lt('scheduled_at', end.toISOString()).in('status', ['arrived', 'exam', 'booked']).order('scheduled_at').limit(1));
+  if (!rows.length) return toast('مفيش حد مستني النهاردة');
+  const a = rows[0];
+  await q(sb.from('appointments').update({ status: 'in' }).eq('id', a.id));
+  openSheet(`<h3>🔔 نداء الدور</h3>
+    <div class="center" style="font-size:22px;font-weight:800;margin:12px 0 4px">${esc(a.patients?.full_name || '')}</div>
+    <div class="center small muted">${fmtTime(a.scheduled_at)} · ${a.patients?.phone || ''}</div>
+    <button class="btn block" style="margin-top:16px" onclick="closeSheet();render()">تم — دخل للطبيب</button>`);
+  render();
+}
+
+/* ================= الوصول والفحص المبدئي ================= */
+function triageSheet(a) {
+  const v = a.vitals || {};
+  openSheet(`
+    <h3>الوصول والفحص المبدئي</h3>
+    <div class="small muted" style="margin-bottom:10px">${esc(a.patients?.full_name || '')} · ${fmtTime(a.scheduled_at)}</div>
+    <div class="grid2">
+      <div class="field"><label>الضغط</label><input id="tr-bp" value="${esc(v.bp || '')}" placeholder="120/80"></div>
+      <div class="field"><label>النبض</label><input id="tr-pulse" inputmode="numeric" value="${esc(v.pulse || '')}" placeholder="76"></div>
+    </div>
+    <div class="grid3">
+      <div class="field"><label>الحرارة</label><input id="tr-temp" value="${esc(v.temp || '')}" placeholder="37"></div>
+      <div class="field"><label>الوزن</label><input id="tr-weight" inputmode="numeric" value="${esc(v.weight || '')}" placeholder="80"></div>
+      <div class="field"><label>سكر عشوائي</label><input id="tr-glucose" inputmode="numeric" value="${esc(v.glucose || '')}" placeholder="110"></div>
+    </div>
+    <div class="field"><label>ملاحظات الفحص</label><textarea id="tr-notes" placeholder="أي ملاحظة للطبيب">${esc(a.triage_notes || '')}</textarea></div>
+    <div class="row">
+      <button class="btn ghost grow" id="tr-arrive">وصل بس</button>
+      <button class="btn grow" id="tr-done">تم الفحص → للطبيب</button>
+    </div>`);
+  const save = async (status) => {
+    const vitals = {
+      bp: $('#tr-bp').value.trim(), pulse: $('#tr-pulse').value.trim(),
+      temp: $('#tr-temp').value.trim(), weight: $('#tr-weight').value.trim(),
+      glucose: $('#tr-glucose').value.trim()
+    };
+    Object.keys(vitals).forEach(k => { if (!vitals[k]) delete vitals[k]; });
+    await q(sb.from('appointments').update({
+      status, vitals, triage_at: new Date().toISOString(),
+      triage_by: S.profile.id, triage_notes: $('#tr-notes').value.trim()
+    }).eq('id', a.id));
+    closeSheet(); toast(status === 'exam' ? 'المريض في انتظار الطبيب' : 'تم تسجيل الوصول');
+    render();
+  };
+  $('#tr-arrive').addEventListener('click', guard(() => save('arrived')));
+  $('#tr-done').addEventListener('click', guard(() => save('exam')));
 }
 
 /* ================= init ================= */
