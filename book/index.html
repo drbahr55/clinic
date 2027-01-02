@@ -63,7 +63,7 @@ header p{margin:2px 0 0;font-size:12.5px;opacity:.85}
 </header>
 <div class="wrap">
   <div id="app"><div class="card"><div class="note">جاري التحميل…</div></div></div>
-  <div class="foot">للتواصل: <a id="tel" href="#">—</a></div>
+  <div class="foot">للتواصل: <a id="tel" href="#">—</a> · <span style="opacity:.7">نظام حجز شفاء</span></div>
 </div>
 <script>
 const URL_ = 'https://hzrqrhbcgvzsxvovymhi.supabase.co';
@@ -175,11 +175,14 @@ async function book() {
 }
 
 (async () => {
-  const { data } = await sb.rpc('clinic_info');
+  const slug = new URLSearchParams(location.search).get('c');
+  const { data } = slug ? await sb.rpc('clinic_public', { p_slug: slug }) : await sb.rpc('clinic_info');
   if (!data) { $('#app').innerHTML = '<div class="card"><div class="note">تعذر تحميل بيانات العيادة — جرّب تحديث الصفحة</div></div>'; return; }
   INFO = data;
   $('#clinic-name').textContent = data.name || 'العيادة';
   $('#clinic-sub').textContent = data.specialty || '';
+  document.title = 'حجز موعد — ' + (data.name || 'العيادة');
+  if (!data.logo && !slug) { /* logo خاص بالعيادة الأولى */ } else if (!data.logo) { document.querySelector('header img').style.display = 'none'; }
   if (data.branches && data.branches[0]) { $('#tel').textContent = data.branches[0].phone; $('#tel').href = 'tel:' + data.branches[0].phone; }
   branch = data.branches[0] || null;
   await loadNext();
