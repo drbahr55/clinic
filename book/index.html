@@ -97,6 +97,11 @@ async function loadNext() {
 }
 
 function paint() {
+  if (!INFO.branches || !INFO.branches.length) {
+    $('#app').innerHTML = `<div class="card"><h2>الحجز مش متاح دلوقتي</h2>
+      <div class="note" style="margin:6px 0 0">العيادة لسه ما ضافتش فروعها ولا مواعيدها. كلّم العيادة على التليفون وهم يحددولك ميعادك.</div></div>`;
+    return;
+  }
   const days = [];
   for (let i = 0; i < 14; i++) {
     const d = new Date(); d.setDate(d.getDate() + i);
